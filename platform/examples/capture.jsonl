@@ -1,0 +1,2 @@
+{"id":"probe-definition","prompt":"In machine learning, explain a linear probe in two sentences.","metadata":{"purpose":"capture smoke test"}}
+{"id":"instruction-following","prompt":"Reply with exactly the word READY.","metadata":{"purpose":"capture smoke test"}}
