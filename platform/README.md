@@ -1,42 +1,63 @@
-# Activation Monitoring Platform
+# Activation Probing Platform
 
-**MVP design · Local inference implemented.** Setup and commands: [Development guide](DEVELOPMENT.md).
+**MVP design · Automatic probe training and model companion bundles.**
+Commands and environment isolation: [Development guide](DEVELOPMENT.md).
 
-Turn LLM activations into validated, versioned monitors. Users harvest activations, train probes for specific behaviors, and deploy those probes alongside inference to publish metrics to Prometheus and Grafana. Probe scores are predictive signals; they do not by themselves establish a model’s intent or explain its mechanisms.
+Attach a monitoring companion to a finished, fine-tuned model. Run labeled tasks
+through the frozen checkpoint, capture activations, train linear probes, and package
+the selected readout with its model identity and evaluation. The first supported
+task is movie-review sentiment. Probe accuracy establishes readable information;
+causal understanding requires further experiments.
 
-## User workflow
+## Workflow
 
-1. **Capture:** Run labeled tasks through a frozen model and save selected layer activations, token positions, inputs, outputs, and observed outcomes.
-2. **Train:** Fit linear probes on captured activations. Compare layers and token aggregation strategies against text-based baselines.
-3. **Validate:** Evaluate on held-out task and attack families, including benign lookalikes. Measure recall at a fixed false-positive rate, calibration, detection timing, and runtime overhead.
-4. **Deploy:** Run the same monitor during live inference in shadow mode. Export aggregate metrics and retain sampled request-level scores for investigation.
-5. **Improve:** Review flagged requests and an unbiased traffic sample; feed labeled examples into the next offline evaluation cycle.
+1. **Prepare:** Download a pinned dataset revision. Sample balanced train,
+   validation, and test subsets within the original splits; remove normalized
+   duplicates and keep ground-truth labels outside model prompts.
+2. **Capture:** Run classification prompts through frozen Qwen. Save selected
+   decoder-block outputs at the final templated prompt token, before generation,
+   with request/response records and exact model/tokenizer/capture settings.
+3. **Probe:** Fit a logistic-regression readout per layer. Fit preprocessing on
+   training data only; select regularization and the reported layer on validation.
+4. **Evaluate:** Compare held-out accuracy and AUROC across layers, Qwen's generated
+   labels, and a TF-IDF classifier. Include a shuffled-label sanity control,
+   uncertainty intervals, and inspection of model/probe disagreements.
+5. **Package:** Check the validation threshold and export a versioned companion
+   bundle with weights, evaluation, tokenizer identity, and capture settings.
 
 ## Architecture
 
-```text
-Python inference worker → sampled activations → dataset store
-                                                 ↓
-                                        train + evaluate
-                                                 ↓
-Live inference → in-process probe ← versioned monitor registry
-                        ├→ aggregate metrics → Prometheus → Grafana
-                        └→ request-level score events → investigation
-```
+    Pinned reviews → prompts + separate labels/splits
+                              ↓
+    Frozen LLM → selected activations + generated answers → local shards
+                                                              ↓
+                                      per-layer probes + text baseline
+                                                              ↓
+                                    validation gate → companion bundle
 
-Score activations on the model’s device and export small results. Persist raw activations selectively; continuous full-layer, full-token capture is not the default. Keep request IDs and token-level records out of Prometheus labels.
+`build-bundle` automates capture, training, evaluation, and atomic bundle publication.
+Local checkpoint bundles include model/tokenizer files; Hub bundles reference an
+exact commit. The loader verifies checksums and compatibility. Changing the model,
+tokenizer, capture convention, or execution backend requires revalidation.
 
-A monitor artifact binds probe weights, threshold, and evaluation results to the exact model revision, adapter, precision, tokenizer/chat template, hook location, token selection, preprocessing, and aggregation. Offline evaluation and online scoring share this specification. Model or capture changes require revalidation.
+## Initial experiment
 
-## Initial implementation
-
-- **Model/runtime:** Frozen `Qwen/Qwen3-4B-Instruct-2507` with Transformers and PyTorch. Start on the M3 Mac using MPS, batch size one, short sequences, and selective capture; measure memory before choosing remote CUDA compute.
-- **Learning/storage:** Scikit-learn logistic regression; activation shards and metadata on local disk behind a storage interface. Train probes separately from the LLM.
-- **Interface:** Python SDK and CLI for capture, training, evaluation, and deployment. Add an API/MCP interface for assistant-driven experiments after the workflow is stable.
-- **First target:** Detect task violations caused by prompt injection in retrieved content, using sandboxed tasks with observable success/failure labels. Evaluate scores available before the monitored action.
+- **Model:** Frozen Qwen3-4B-Instruct-2507; Transformers/PyTorch on local MPS,
+  with a CUDA execution path for later remote use.
+- **Data:** Rotten Tomatoes sentiment; 1,000 train / 200 validation / 200 test
+  reviews, fixed sampling seed, short classification outputs.
+- **Readouts:** Zero-based layers 0, 8, 17, 26, and 35; train-only standardization
+  followed by regularized logistic regression. No LLM fine-tuning.
+- **Interface:** CLI and a Python post-fine-tuning function; isolated interpreter,
+  environment, caches, and artifacts under platform/.
 
 ## Scope and success
 
-Ship one model, one detector type, and one complete offline-to-online workflow. Success means reproducible artifacts, matching offline/online scores, and measurable detection or cost benefits over a text baseline within an explicit latency budget. Report failures and uncertainty alongside scores.
+Success is a reproducible bundle whose probe predictions survive export and reload,
+with no split leakage and an explicit account of what the probe measures. Public-data
+pretraining overlap and prompt dependence limit interpretation.
 
-Defer full-model training, automated blocking, nonlinear detectors, checkpoint comparison, and distributed orchestration. Keep interfaces extensible to these; introduce Ray, Kubernetes, or a Go control plane when workload or deployment needs justify them.
+Serving with bounded monitoring overhead and Prometheus/Grafana integration is the
+next milestone. The current build supports full, unquantized Qwen3 checkpoints and
+one sentiment companion. Additional tasks, adapters, interventions, and distributed
+orchestration remain future work.

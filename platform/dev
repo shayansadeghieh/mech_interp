@@ -47,7 +47,7 @@ case "${1:-help}" in
         uv --no-config lock --managed-python --python 3.12.11
         ;;
     help|-h|--help)
-        printf '%s\n' 'Usage: ./dev {setup|lock|test|lint|doctor|generate [options]}'
+        printf '%s\n' 'Usage: ./dev {setup|lock|test|lint|doctor|generate|capture|sentiment-prepare|probe-train|build-bundle|inspect-bundle} [options]'
         ;;
     *)
         if [ ! -x "$PROJECT_DIR/.venv/bin/python" ]; then

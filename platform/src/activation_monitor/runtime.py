@@ -60,7 +60,9 @@ class FrozenModel:
             revision=revision,
             config=config,
             dtype=torch.float32 if device.type == "cpu" else torch.float16,
-            attn_implementation="sdpa",
+            # SDPA produced sequence-dependent corrupt activations on this Mac
+            # (torch 2.7.1/macOS 14.3). Use explicit attention on MPS.
+            attn_implementation="eager" if device.type == "mps" else "sdpa",
             use_safetensors=True,
             **kwargs,
         ).to(device)
@@ -103,12 +105,8 @@ class FrozenModel:
         self, prompt: str, max_input_tokens: int, max_new_tokens: int, warmup_tokens: int
     ):
         encoded = self.encode(prompt, max_input_tokens)
-        context_limit = getattr(self.model.config, "max_position_embeddings", None)
         prompt_tokens = encoded["input_ids"].shape[-1]
-        if context_limit and prompt_tokens + max(max_new_tokens, warmup_tokens) > context_limit:
-            raise ValueError(
-                f"Requested prompt and output exceed model context limit {context_limit}."
-            )
+        self.validate_context(encoded, max(max_new_tokens, warmup_tokens))
         warmup_started = perf_counter()
         if warmup_tokens:
             self.generate(encoded, warmup_tokens)
@@ -129,3 +127,12 @@ class FrozenModel:
             "warmup_seconds": warmup_seconds,
             "warmup_max_new_tokens": warmup_tokens,
         }
+
+    def validate_context(self, encoded: dict[str, torch.Tensor], max_new_tokens: int) -> None:
+        if max_new_tokens < 1:
+            raise ValueError("max_new_tokens must be positive")
+        context_limit = getattr(self.model.config, "max_position_embeddings", None)
+        if context_limit and encoded["input_ids"].shape[-1] + max_new_tokens > context_limit:
+            raise ValueError(
+                f"Requested prompt and output exceed model context limit {context_limit}."
+            )
